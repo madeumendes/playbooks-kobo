@@ -311,6 +311,16 @@ class Deliver(TempHome):
         self.assertEqual(state["volumes"]["N1"]["status"], "pending")
         self.assertTrue((self.outbox / "Rob Hart - Paradox Hotel.epub").is_file())
 
+    def test_part_file_left_by_a_cut_copy_is_removed(self):
+        folder = self.kobo / "Play Books"
+        folder.mkdir()
+        (folder / "Rob Hart - Paradox Hotel.epub.part").write_bytes(b"half")
+        (folder / "Other.epub").write_bytes(b"book")
+        (self.kobo / "notes.part").write_bytes(b"not ours")
+        self.assertEqual(pk.deliver({"volumes": {}}, self.kobo, [], self.outbox), (0, 0))
+        self.assertEqual(sorted(p.name for p in folder.iterdir()), ["Other.epub"])
+        self.assertTrue((self.kobo / "notes.part").is_file())
+
     def test_missing_outbox_file_goes_back_to_download(self):
         rec = self.pending("N1", "Paradox Hotel", ["Rob Hart"], epub_bytes("p"))
         (self.outbox / rec["file"]).unlink()
@@ -522,9 +532,13 @@ class Categories(TempHome):
         pk.classify([pk.parse_item(item("A1", "Grow Book", ["Ana"]))], state, [], excluded=pk.blocked_ids(self.home))
         self.assertEqual(state["volumes"]["A1"]["status"], "excluded")
 
-    def test_broken_categories_file_reads_as_none(self):
-        (self.home / "categories.json").write_text("{oops", encoding="utf-8")
-        self.assertEqual(pk.load_categories(self.home), [])
+    def test_unreadable_categories_file_stops_instead_of_unblocking(self):
+        for broken in ("{oops", "[]", '{"categories": 3}', "{}"):
+            (self.home / "categories.json").write_text(broken, encoding="utf-8")
+            with self.assertRaises(pk.UserActionNeeded, msg=broken):
+                pk.blocked_ids(self.home)
+        (self.home / "categories.json").write_text('{"categories": []}', encoding="utf-8")
+        self.assertEqual(pk.blocked_ids(self.home), set())
 
 
 class WindowServer(TempHome):
@@ -599,6 +613,22 @@ class WindowServer(TempHome):
         self.assertEqual((status, json.loads(data)), (200, {"id": "Q1", "status": "excluded"}))
         books = json.loads(self.request("/api/books")[1])["books"]
         self.assertEqual([(b["id"], b["status"], b["excluded"]) for b in books], [("Q1", "excluded", True)])
+
+    def test_unreadable_categories_file_is_shown_and_refuses_changes(self):
+        state = pk.new_state()
+        pk.classify([pk.parse_item(item("A1", "Self Help", ["Ana"]))], state, [], start_mode="all")
+        pk.write_json(self.home / "state.json", state)
+        (self.home / "categories.json").write_text("{oops", encoding="utf-8")
+        lib = json.loads(self.request("/api/books")[1])
+        self.assertEqual(lib["categories"], [])
+        self.assertIn("categories.json", lib["problem"])
+        status, data = self.request("/api/category", body={"op": "create", "name": "New"})
+        self.assertEqual((status, json.loads(data)["error"]), (409, "problem"))
+        status, data = self.request("/api/book", body={"id": "A1", "action": "exclude"})
+        self.assertEqual((status, json.loads(data)["error"]), (409, "problem"))
+        self.assertEqual((self.home / "categories.json").read_text(encoding="utf-8"), "{oops")
+        self.assertFalse((self.home / "exclude.txt").exists())
+        self.assertEqual(pk.load_state(self.home)["volumes"]["A1"]["status"], "to_download")
 
     def test_category_lifecycle(self):
         state = pk.new_state()
@@ -684,6 +714,16 @@ class FirstRunGuard(TempHome):
     def test_missing_credential_asks_user(self):
         self.assertEqual(pk.main(["sincronizar", "--inicio", "novos"]), 2)
         self.assertEqual(pk.main(["plano"]), 2)
+
+    def test_unreadable_categories_stop_the_sync(self):
+        home = pk.home()
+        state = pk.new_state()
+        state["last_fetch"] = pk.now()
+        pk.write_json(home / "state.json", state)
+        pk.save_categories(home, [])
+        self.assertEqual(pk.main(["sync", "--scheduled"]), 0)
+        (home / "categories.json").write_text("{oops", encoding="utf-8")
+        self.assertEqual(pk.main(["sync", "--scheduled"]), 2)
 
 
 class FetchSchedule(unittest.TestCase):

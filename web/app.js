@@ -8,11 +8,11 @@ const TEXT = {
     s_kobo: "<b>{n}</b> on the Kobo", s_queued: "<b>{n}</b> to send", s_playbooks: "<b>{n}</b> only in Play Books",
     s_excluded: "<b>{n}</b> not to send", s_duplicate: "<b>{n}</b> duplicates", s_duplicate_1: "<b>1</b> duplicate",
     total_1: "1 book in Play Books",
-    send_1: "Send 1 book", send_n: "Send {n} books", check: "Look for new books",
+    send: "Send to the Kobo", check: "Look for new books",
     last: "Last time: {when}",
     hint_off: "Plug in the Kobo to copy the books. Without it, they are downloaded and wait.",
     hint_on: "Afterwards, eject the Kobo so it imports the books.",
-    phase_google: "Talking to Google…", phase_download: "Downloading", phase_copy: "Copying to the Kobo",
+    phase_google: "Reading your Play Books library…", phase_download: "Downloading", phase_copy: "Copying to the Kobo",
     of: "{i} of {n}",
     library: "Library", categories: "Categories", col_kobo: "Kobo",
     v_all: "All books", v_kobo: "On the Kobo", v_queued: "To send", v_playbooks: "Only in Play Books",
@@ -43,6 +43,8 @@ const TEXT = {
     renew_body: "While the app is in testing mode, Google asks for this every 7 days. The browser opens and you click Continue twice.",
     renew_ok: "Renew", renew_no: "Not now",
     offline: "The connection to the program was lost. Close this window and open the shortcut again.",
+    busy: "Wait until the copy finishes, then try again.",
+    failed: "That did not work. Try again; if it fails again, close this window and open it again.",
     sent_on: "Sent on {when}",
   },
   pt: {
@@ -52,11 +54,11 @@ const TEXT = {
     s_kobo: "<b>{n}</b> no Kobo", s_queued: "<b>{n}</b> por enviar", s_playbooks: "<b>{n}</b> só no Play Books",
     s_excluded: "<b>{n}</b> a não enviar", s_duplicate: "<b>{n}</b> repetidos", s_duplicate_1: "<b>1</b> repetido",
     total_1: "1 livro no Play Books",
-    send_1: "Enviar 1 livro", send_n: "Enviar {n} livros", check: "Procurar livros novos",
+    send: "Enviar para o Kobo", check: "Procurar livros novos",
     last: "Última vez: {when}",
     hint_off: "Liga o Kobo para os livros serem copiados. Sem ele, ficam descarregados à espera.",
     hint_on: "No fim, ejecta o Kobo para ele importar os livros.",
-    phase_google: "A falar com o Google…", phase_download: "A descarregar", phase_copy: "A copiar para o Kobo",
+    phase_google: "A ler a tua biblioteca do Play Books…", phase_download: "A descarregar", phase_copy: "A copiar para o Kobo",
     of: "{i} de {n}",
     library: "Biblioteca", categories: "Categorias", col_kobo: "Kobo",
     v_all: "Todos os livros", v_kobo: "No Kobo", v_queued: "Por enviar", v_playbooks: "Só no Play Books",
@@ -87,6 +89,8 @@ const TEXT = {
     renew_body: "Enquanto a app está em modo de teste, o Google pede isto de 7 em 7 dias. O browser abre e carregas duas vezes em Continuar.",
     renew_ok: "Renovar", renew_no: "Agora não",
     offline: "Perdeu-se a ligação ao programa. Fecha esta janela e abre o atalho outra vez.",
+    busy: "Espera que a cópia acabe e tenta outra vez.",
+    failed: "Não resultou. Tenta outra vez; se voltar a falhar, fecha esta janela e abre-a de novo.",
     sent_on: "Enviado a {when}",
   },
 };
@@ -104,7 +108,9 @@ let current = { kind: "view", id: "all" };
 let query = "";
 let shown = [];
 let selected = new Set();
-let lastPicked = null;
+let anchorId = null;       // the book ticked last: Shift-click selects from it
+let problem = null;
+let noticeTimer = null;
 let editing = null;        // {id} for rename, {id: "new", ids: [...]} for a new category
 let confirming = null;     // category id waiting for delete confirmation
 let failures = 0;
@@ -135,8 +141,35 @@ async function api(path, body) {
     options.body = JSON.stringify(body);
   }
   const response = await fetch(path, options);
-  if (!response.ok) throw new Error(String(response.status));
+  if (!response.ok) {
+    const info = await response.json().catch(() => ({}));
+    const err = new Error(info.message || info.error || String(response.status));
+    err.kind = info.error;
+    err.text = info.message;
+    throw err;
+  }
   return response.json();
+}
+
+function notify(text) {
+  const el = $("notice");
+  el.textContent = text;
+  el.hidden = false;
+  clearTimeout(noticeTimer);
+  noticeTimer = setTimeout(() => { el.hidden = true; }, 7000);
+}
+
+async function guarded(handler, arg) {
+  try {
+    await handler(arg);
+  } catch (err) {
+    notify(err.kind === "busy" ? tr("busy") : err.text || tr("failed"));
+    try {
+      await refresh();
+    } catch {
+      // the polling loop reports a lost connection
+    }
+  }
 }
 
 function view(book) {
@@ -168,6 +201,7 @@ async function loadLibrary() {
   const data = await api("/api/books");
   books = data.books;
   cats = data.categories;
+  problem = data.problem || null;
   const ids = new Set(books.map((b) => b.id));
   selected = new Set([...selected].filter((id) => ids.has(id)));
   if (current.kind === "cat" && !cats.some((c) => c.id === current.id)) current = { kind: "view", id: "all" };
@@ -226,7 +260,7 @@ function renderHero() {
   const stats = ["kobo", "queued", "playbooks", "excluded", "duplicate"]
     .filter((k) => c[k] || k === "kobo" || k === "queued")
     .map((k) => `<span>${tr((c[k] === 1 && TEXT.en["s_" + k + "_1"]) ? "s_" + k + "_1" : "s_" + k, { n: fmt(c[k] || 0) })}</span>`).join("");
-  const label = queued ? (queued === 1 ? tr("send_1") : tr("send_n", { n: fmt(queued) })) : tr("check");
+  const label = queued ? tr("send") : tr("check");
   el.innerHTML = `<div><h1>${esc(c.all === 1 ? tr("total_1") : tr("total", { n: fmt(c.all) }))}</h1><div class="stats">${stats}</div>${resultLine()}</div>
     <div class="act">
       <button class="btn" data-do="sync">${esc(label)}</button>
@@ -349,6 +383,8 @@ function renderAll() {
   document.documentElement.lang = lang;
   for (const b of document.querySelectorAll("[data-lang]")) b.setAttribute("aria-pressed", String(b.dataset.lang === lang));
   $("search").placeholder = tr("search");
+  $("problem").hidden = !problem;
+  $("problem").textContent = problem || "";
   renderKobo();
   renderHero();
   renderModal();
@@ -421,7 +457,7 @@ async function saveEdit(input) {
   }
 }
 
-document.addEventListener("click", async (event) => {
+async function onClick(event) {
   const el = event.target.closest("button, input[data-pick]");
   if (!el) return;
   const d = el.dataset;
@@ -437,16 +473,18 @@ document.addEventListener("click", async (event) => {
   if (d.pick !== undefined) {
     const id = el.closest(".book").dataset.id;
     const index = shown.findIndex((b) => b.id === id);
-    if (event.shiftKey && lastPicked !== null) {
-      const [from, to] = [Math.min(lastPicked, index), Math.max(lastPicked, index)];
+    const anchor = shown.findIndex((b) => b.id === anchorId);
+    if (event.shiftKey && anchor >= 0) {
+      const [from, to] = [Math.min(anchor, index), Math.max(anchor, index)];
       for (let i = from; i <= to; i++) selected.add(shown[i].id);
     } else if (el.checked) {
       selected.add(id);
     } else {
       selected.delete(id);
     }
-    lastPicked = index;
+    anchorId = id;
     renderGrid();
+    $("grid").querySelector(`.book[data-id="${CSS.escape(id)}"] input[data-pick]`)?.focus();
     return;
   }
   if (d.view) {
@@ -524,9 +562,9 @@ document.addEventListener("click", async (event) => {
     await api("/api/book", { id: el.closest(".book").dataset.id, action: d.action });
     await refresh();
   }
-});
+}
 
-document.addEventListener("change", async (event) => {
+async function onChange(event) {
   const el = event.target;
   if (el.dataset.switch) {
     await categoryOp({ op: "switch", id: el.dataset.switch, send: el.checked });
@@ -542,9 +580,9 @@ document.addEventListener("change", async (event) => {
     selected.clear();
     renderGrid();
   }
-});
+}
 
-document.addEventListener("keydown", async (event) => {
+async function onKey(event) {
   const input = event.target.closest("input[data-edit]");
   if (input && event.key === "Enter") await saveEdit(input);
   if (input && event.key === "Escape") {
@@ -555,11 +593,15 @@ document.addEventListener("keydown", async (event) => {
     selected.clear();
     renderGrid();
   }
-});
+}
+
+document.addEventListener("click", (event) => guarded(onClick, event));
+document.addEventListener("change", (event) => guarded(onChange, event));
+document.addEventListener("keydown", (event) => guarded(onKey, event));
 
 document.addEventListener("focusout", (event) => {
   const input = event.target.closest && event.target.closest("input[data-edit]");
-  if (input && editing) setTimeout(() => { if (editing && document.activeElement !== input) saveEdit(input); }, 150);
+  if (input && editing) setTimeout(() => { if (editing && document.activeElement !== input) guarded(saveEdit, input); }, 150);
 });
 
 document.addEventListener("error", (event) => {

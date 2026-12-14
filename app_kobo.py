@@ -95,7 +95,10 @@ class App:
         }
 
     def library(self) -> dict:
-        categories = pk.load_categories(self.base)
+        try:
+            categories, problem = pk.load_categories(self.base), None
+        except pk.UserActionNeeded as err:
+            categories, problem = [], str(err)
         member: dict[str, list[str]] = {}
         blocked_by: dict[str, list[str]] = {}
         for category in categories:
@@ -110,7 +113,8 @@ class App:
         known = {b["id"] for b in books}
         return {"books": books,
                 "categories": [{"id": c["id"], "name": c["name"], "send": c.get("send", True),
-                                "count": sum(1 for v in c.get("books", []) if v in known)} for c in categories]}
+                                "count": sum(1 for v in c.get("books", []) if v in known)} for c in categories],
+                "problem": problem}
 
     def books(self) -> list[dict]:
         """Books that need the user first, then the most recently sent, then the rest in library order."""
@@ -145,6 +149,7 @@ class App:
                 raise KeyError("ids")
             if action not in ("exclude", "send"):
                 raise ValueError(action)
+            pk.load_categories(self.base)  # an unreadable file refuses the change before anything is written
             for vid in ids:
                 rec = state["volumes"][vid]
                 if action == "send" and (rec["status"] == "drm" or not rec.get("link")):
@@ -379,6 +384,8 @@ def make_handler(app: App, port_holder: dict):
                     return self.send_json(app.book_action(str(body.get("id", "")), str(body.get("action", ""))))
                 except RuntimeError:
                     return self.send_json({"error": "busy"}, 409)
+                except pk.UserActionNeeded as err:
+                    return self.send_json({"error": "problem", "message": str(err)}, 409)
                 except (KeyError, ValueError, TypeError):
                     return self.send_json({"error": "invalid"}, 400)
             return self.send(404, b"", "text/plain")

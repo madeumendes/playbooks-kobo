@@ -88,8 +88,14 @@ MESSAGES = {
     "err.start_once": ("--start is only used on the first run.", "O --inicio só se usa na primeira vez."),
     "err.all_needs_kobo": ("To send the missing books, plug in the Kobo first, so the books already on it are not repeated.",
                            "Para enviar os que faltam, liga primeiro o Kobo ao PC, para eu não repetir os que lá estão."),
-    "err.space": ("Not enough space on the Kobo: {need} MB needed, {free} MB free.",
-                  "Pouco espaço no Kobo: preciso de {need} MB e há {free} MB livres."),
+    "err.space": ("Not enough space on the Kobo: {need} MB needed, {free} MB free. "
+                  "Free some space on the Kobo, or mark books not to send, and try again.",
+                  "Pouco espaço no Kobo: preciso de {need} MB e há {free} MB livres. "
+                  "Liberta espaço no Kobo, ou marca livros para não enviar, e tenta outra vez."),
+    "err.categories": ("{path} cannot be read, so the program does not know which books to hold back, "
+                       "and sends nothing. Fix the file, or delete it to start your categories again.",
+                       "Não consigo ler o {path}, por isso não sei que livros ficam de fora e não envio nada. "
+                       "Corrige o ficheiro, ou apaga-o para recomeçar as categorias."),
     "err.foreign_host": ("address outside Google: {host}", "endereço fora do Google: {host}"),
     "err.redirects": ("too many redirects", "demasiados redireccionamentos"),
     "err.refresh_refused": ("Google refused to renew access ({code})", "o Google recusou renovar o acesso ({code})"),
@@ -662,15 +668,18 @@ def load_exclusions(base: Path) -> set[str]:
 
 
 def load_categories(base: Path) -> list[dict]:
-    """The user's own categories: [{"id", "name", "send", "books": [volume ids]}]."""
+    """The user's own categories: [{"id", "name", "send", "books": [volume ids]}].
+    A file that cannot be read stops everything: reading it as empty would send the books it holds back."""
     path = base / CATEGORIES_FILE
     if not path.is_file():
         return []
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except ValueError:
-        return []
-    return [c for c in data.get("categories", []) if isinstance(c, dict) and c.get("id") and c.get("name")]
+        listed = json.loads(path.read_text(encoding="utf-8"))["categories"]
+        if not isinstance(listed, list):
+            raise TypeError(type(listed).__name__)
+    except (ValueError, KeyError, TypeError):
+        raise UserActionNeeded(t("err.categories", path=path)) from None
+    return [c for c in listed if isinstance(c, dict) and c.get("id") and c.get("name")]
 
 
 def save_categories(base: Path, categories: list[dict]) -> None:
@@ -806,7 +815,10 @@ def download_new(state: dict, session: GoogleSession, outbox: Path) -> tuple[int
 
 
 def deliver(state: dict, kobo_root: Path, kobo_books: list[dict], outbox: Path) -> tuple[int, int]:
-    """Copy pending books to the Kobo. Returns (copied, skipped because already on the Kobo)."""
+    """Copy pending books to the Kobo. Returns (copied, skipped because already on the Kobo).
+    First removes any .part file that a copy cut short (program closed, cable pulled) left on the Kobo."""
+    for leftover in (kobo_root / KOBO_FOLDER).glob("*.part"):
+        leftover.unlink(missing_ok=True)
     pending = [r for r in state["volumes"].values() if r["status"] == "pending"]
     skipped = 0
     for rec in list(pending):
@@ -938,6 +950,7 @@ def cmd_sync(args) -> int:
         raise UserActionNeeded(t("err.first_run"))
     if not first and args.start:
         raise UserActionNeeded(t("err.start_once"))
+    blocked = blocked_ids(base)
     state = state or new_state()
     root, kobo_books = kobo_reference(state)
     if first and args.start == "all" and root is None:
@@ -956,7 +969,7 @@ def cmd_sync(args) -> int:
             session = GoogleSession(base)
             library = fetch_library(session)
         counts = classify(library, state, kobo_books if kobo_books is not None else state["kobo_snapshot"],
-                          start_mode=args.start if first else None, excluded=blocked_ids(base))
+                          start_mode=args.start if first else None, excluded=blocked)
         for rec in state["volumes"].values():
             if rec["status"] == "excluded" and rec.get("file"):
                 (outbox / rec.pop("file")).unlink(missing_ok=True)

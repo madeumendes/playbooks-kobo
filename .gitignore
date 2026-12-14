@@ -1,0 +1,12 @@
+__pycache__/
+*.pyc
+client_secret*.json
+token.json
+config.json
+state.json
+exclude.txt
+plan.csv
+log.txt
+outbox/
+.playbooks-kobo/
+*.part

@@ -4,6 +4,8 @@ Copia para um Kobo, por USB, os ficheiros EPUB e PDF que carregaste para o Googl
 
 [English version](README.md)
 
+![A janela: a tua biblioteca do Play Books, as categorias e o que está no Kobo](docs/screenshot.png)
+
 ## O que faz, e o que não faz
 
 - Trabalha com os livros que **tu carregaste** para o Play Books: os teus próprios ficheiros EPUB e PDF, sem DRM.
@@ -90,10 +92,20 @@ Quando acabar, ejecta o Kobo para ele importar os livros novos.
 
 1. Junta os livros ao Play Books, como sempre.
 2. Liga o Kobo ao computador.
-3. Abre a janela com `python app_kobo.py` e carrega em **Enviar livros novos**. A janela mostra cada livro a ser descarregado e copiado, e termina com "Pronto.".
+3. Abre a janela com `python app_kobo.py` e carrega em **Enviar livros novos** (ou **Procurar livros novos**). Uma barra mostra cada livro a ser descarregado e copiado.
 4. Ejecta o Kobo.
 
 Se carregares no botão sem o Kobo ligado, os livros novos são descarregados na mesma e seguem da próxima vez que o ligares. Na linha de comandos, `python playbooks_kobo.py sincronizar` faz o mesmo que o botão, e `python playbooks_kobo.py estado` mostra o que já foi feito e que livros falharam.
+
+### A janela
+
+A janela abre no Microsoft Edge ou no Google Chrome como uma aplicação, sem as barras do browser; se não tiveres nenhum dos dois, abre no teu browser predefinido. Funciona só no teu computador (em `127.0.0.1`) e desliga o servidor local pouco depois de fechares a janela.
+
+- **Biblioteca**: todos os livros do teu Play Books, com a capa e o estado de cada um: no Kobo, por enviar, só no Play Books, não enviar ou repetido. Podes procurar por título ou autor.
+- **Categorias**: grupos de livros feitos por ti, na coluna da esquerda. Cada categoria tem um interruptor **Kobo**: desligado, nenhum livro dessa categoria vai para o Kobo, incluindo os que lá puseres mais tarde. O Google não deixa os programas lerem as estantes do Play Books, por isso as categorias vivem neste programa.
+- **Seleccionar livros**: passa o rato por cima de uma capa e marca a caixa; com Shift e um clique seleccionas vários seguidos. A barra em baixo põe os livros seleccionados numa categoria (ou numa nova), tira-os da categoria aberta, ou marca-os para enviar ou não enviar.
+- **Um livro**: passa o rato por cima de um livro para o enviar, enviar outra vez ou marcar como não enviar.
+- **Língua**: EN ou PT, no canto superior direito.
 
 Para pôr a janela no ambiente de trabalho do Windows, abre o PowerShell na pasta do programa e corre:
 
@@ -103,9 +115,9 @@ $s = (New-Object -ComObject WScript.Shell).CreateShortcut("$([Environment]::GetF
 
 ## Livros que não queres no Kobo
 
-O ficheiro `exclude.txt`, na pasta de dados, tem os livros que o programa nunca envia: um identificador do Google por linha, e o que vier depois de `#` é uma nota para ti. Se a tua biblioteca tiver outra cópia de um livro excluído, essa cópia também não é enviada. O botão **Livros a não enviar** da janela abre este ficheiro.
+Na janela, põe-nos numa categoria e desliga o interruptor **Kobo** dela, ou marca-os um a um como não enviar. Se a tua biblioteca tiver outra cópia de um destes livros, essa cópia também não é enviada.
 
-O Google não deixa os programas lerem as estantes do Play Books, por isso, para deixar de fora uma estante inteira, tens de listar os livros dela. Podes copiar o identificador de cada livro da última coluna do `plan.csv`, ou abrir o livro no leitor do Play Books no browser, onde o identificador é o texto depois de `id=` no endereço.
+Sem a janela, o ficheiro `exclude.txt`, na pasta de dados, faz o mesmo: um identificador do Google por linha, e o que vier depois de `#` é uma nota para ti. Podes copiar o identificador de cada livro da última coluna do `plan.csv`.
 
 Um livro que já está no Kobo fica lá: o programa nunca apaga nada do Kobo.
 
@@ -119,9 +131,11 @@ Compara títulos e autores com a biblioteca do Kobo, lida a partir de uma cópia
 |---|---|
 | `client_secret.json` | A tua credencial do Google (passo 2). |
 | `token.json` | A tua autorização (passo 3). |
-| `config.json` | Língua e país, opcional (passo 4). |
+| `config.json` | Língua e país (passo 4); o selector EN/PT da janela guarda aqui a língua. |
 | `state.json` | Os livros já tratados e o que aconteceu a cada um. |
-| `exclude.txt` | Os livros que nunca são enviados. |
+| `categories.json` | As tuas categorias, os livros de cada uma e o interruptor Kobo. |
+| `exclude.txt` | Os livros marcados um a um como não enviar. |
+| `covers/` | As capas dos livros, descarregadas uma vez para a janela. |
 | `outbox/` | Livros descarregados à espera do Kobo. |
 | `plan.csv` | O último plano, livro a livro. |
 | `log.txt` | O que o programa fez em cada corrida. |

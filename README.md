@@ -4,7 +4,7 @@ Copies the EPUB and PDF files you uploaded to Google Play Books onto a Kobo e-re
 
 [Versão em português](README.pt.md)
 
-![The program window after sending books](docs/screenshot.png)
+![The window: your Play Books library, categories and what is on the Kobo](docs/screenshot.png)
 
 ## What it does, and what it does not
 
@@ -92,10 +92,20 @@ When it finishes, eject the Kobo so it imports the new books.
 
 1. Add books to Play Books as usual.
 2. Plug in the Kobo.
-3. Open the window with `python app_kobo.py` and click **Send new books**. The window shows each book as it is downloaded and copied, and ends with "Done.".
+3. Open the window with `python app_kobo.py` and click **Send new books** (or **Look for new books**). A bar shows each book as it is downloaded and copied.
 4. Eject the Kobo.
 
 If you click the button while the Kobo is not plugged in, the new books are downloaded anyway and copied the next time you plug it in. On the command line, `python playbooks_kobo.py sync` does the same as the button, and `python playbooks_kobo.py status` shows what has been done and which books failed.
+
+### The window
+
+The window opens in Microsoft Edge or Google Chrome as an app, without browser bars; if neither is installed, it opens in your default browser. It runs only on your computer (on `127.0.0.1`) and closes its local server shortly after you close the window.
+
+- **Library**: every book in your Play Books, with its cover and its state: on the Kobo, to send, only in Play Books, not to send, or duplicate. Search by title or author.
+- **Categories**: your own groups of books, in the left column. Each category has a **Kobo** switch: switched off, none of its books goes to the Kobo, including books you add to it later. Google does not let programs read your Play Books shelves, so categories live in this program.
+- **Selecting books**: point at a cover and tick its box; Shift-click selects a range. The bar at the bottom adds the selected books to a category (or a new one), removes them from the open category, or marks them to send or not to send.
+- **One book**: point at a book to send it, send it again, or mark it not to send.
+- **Language**: EN or PT at the top right.
 
 To put the window on the Windows desktop, open PowerShell in the program's folder and run:
 
@@ -105,9 +115,9 @@ $s = (New-Object -ComObject WScript.Shell).CreateShortcut("$([Environment]::GetF
 
 ## Books you do not want on the Kobo
 
-The file `exclude.txt` in the data folder lists the books the program never sends: one Google id per line, and anything after `#` is a note for you. If your library has another copy of an excluded book, that copy is not sent either. The **Books not to send** button in the window opens this file.
+In the window, put them in a category and switch its **Kobo** switch off, or mark them one by one as not to send. If your library has another copy of one of these books, that copy is not sent either.
 
-Google does not let programs read your Play Books shelves, so to leave out a whole shelf you list its books. You can copy each book's id from the last column of `plan.csv`, or open the book in the Play Books web reader, where the id is the text after `id=` in the address.
+Without the window, the file `exclude.txt` in the data folder does the same: one Google id per line, and anything after `#` is a note for you. You can copy each book's id from the last column of `plan.csv`.
 
 A book that is already on the Kobo stays there: the program never deletes anything from the Kobo.
 
@@ -121,9 +131,11 @@ It compares titles and authors with the Kobo's library, read from a copy of the 
 |---|---|
 | `client_secret.json` | Your Google credential (step 2). |
 | `token.json` | Your authorization (step 3). |
-| `config.json` | Optional language and country (step 4). |
+| `config.json` | Language and country (step 4); the window's EN/PT switch saves the language here. |
 | `state.json` | The books already handled and what happened to each. |
-| `exclude.txt` | The books never to send. |
+| `categories.json` | Your categories, their books and their Kobo switch. |
+| `exclude.txt` | Books marked one by one as not to send. |
+| `covers/` | Book covers, downloaded once for the window. |
 | `outbox/` | Downloaded books waiting for the Kobo. |
 | `plan.csv` | The last plan, book by book. |
 | `log.txt` | What the program did, run by run. |

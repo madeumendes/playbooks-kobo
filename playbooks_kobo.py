@@ -45,6 +45,7 @@ FETCH_EVERY_WITH_KOBO = 15 * 60
 STOPWORDS = {"de", "da", "do", "das", "dos", "e", "the", "and", "van", "von", "jr"}
 
 STATE_FILE, OUTBOX_DIR, EXCLUDE_FILE, PLAN_FILE, LOG_FILE = "state.json", "outbox", "exclude.txt", "plan.csv", "log.txt"
+CATEGORIES_FILE = "categories.json"
 LEGACY_NAMES = {"estado.json": STATE_FILE, "a-enviar": OUTBOX_DIR, "nao-enviar.txt": EXCLUDE_FILE,
                 "plano.csv": PLAN_FILE, "registo.log": LOG_FILE}
 
@@ -57,13 +58,13 @@ MESSAGES = {
     "status.delivered": ("copied to the Kobo", "copiados para o Kobo"),
     "status.failed": ("failed", "falharam"),
     "status.drm": ("with DRM (not sent)", "com DRM (não enviados)"),
-    "status.excluded": ("in exclude.txt (not sent)", "na lista exclude.txt (não enviados)"),
+    "status.excluded": ("not to send", "a não enviar"),
     "label.on_kobo": ("already on Kobo", "já no Kobo"),
     "label.duplicate": ("duplicate in Play Books", "repetido no Play Books"),
     "label.to_download": ("missing on Kobo", "falta no Kobo"),
     "label.drm": ("DRM", "com DRM"),
     "label.failed": ("no download link", "sem link"),
-    "label.excluded": ("in exclude.txt", "em exclude.txt"),
+    "label.excluded": ("not to send", "não enviar"),
     "csv.header": ("status;title;authors;same book on Kobo;match;id",
                    "estado;título;autores;igual no Kobo;tipo de igualdade;id"),
     "err.no_secret": ("The Google credential is missing at {path}. See the README, step 2.",
@@ -227,6 +228,14 @@ def t(key: str, **values) -> str:
 # ---------------------------------------------------------------- output
 
 LISTENERS: list = []
+PROGRESS: list = []
+
+
+def report(phase: str, number: int, total: int, title: str) -> None:
+    """Per-book progress: structured for the window, a sentence for the log."""
+    for callback in PROGRESS:
+        callback(phase, number, total, title)
+    say(t(f"progress.{phase}", i=number, n=total, title=title))
 
 
 def migrate_legacy_names(base: Path) -> None:
@@ -652,6 +661,80 @@ def load_exclusions(base: Path) -> set[str]:
     return ids
 
 
+def load_categories(base: Path) -> list[dict]:
+    """The user's own categories: [{"id", "name", "send", "books": [volume ids]}]."""
+    path = base / CATEGORIES_FILE
+    if not path.is_file():
+        return []
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except ValueError:
+        return []
+    return [c for c in data.get("categories", []) if isinstance(c, dict) and c.get("id") and c.get("name")]
+
+
+def save_categories(base: Path, categories: list[dict]) -> None:
+    write_json(base / CATEGORIES_FILE, {"categories": categories})
+
+
+def blocked_ids(base: Path) -> set[str]:
+    """Books never to send: listed in exclude.txt, or in a category whose Kobo switch is off."""
+    blocked = load_exclusions(base)
+    for category in load_categories(base):
+        if not category.get("send", True):
+            blocked |= set(category.get("books", []))
+    return blocked
+
+
+def refresh_blocked(base: Path, state: dict) -> None:
+    """Apply exclusions and category switches to books that are not on the Kobo yet."""
+    blocked = blocked_ids(base)
+    for rec in state["volumes"].values():
+        if rec["id"] in blocked and rec["status"] in ("to_download", "pending", "failed", "known"):
+            if rec.get("file"):
+                (base / OUTBOX_DIR / rec.pop("file")).unlink(missing_ok=True)
+            rec["status"] = "excluded"
+            rec.pop("forced", None)
+        elif rec["id"] not in blocked and rec["status"] == "excluded":
+            rec.update(status="to_download", attempts=0)
+            rec.pop("error", None)
+
+
+def set_excluded(base: Path, rec: dict, excluded: bool) -> None:
+    """Add or remove one book in exclude.txt, keeping every other line as it is."""
+    path = base / EXCLUDE_FILE
+    lines = path.read_text(encoding="utf-8-sig").splitlines() if path.is_file() else t("exclude.header").splitlines()
+    kept = [line for line in lines if line.split("#", 1)[0].split()[:1] != [rec["id"]]]
+    if excluded:
+        note = " - ".join(part for part in (rec.get("title", ""), ", ".join(rec.get("authors", []))) if part)
+        kept.append(f"{rec['id']}  # {' '.join(note.split())}")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("\n".join(kept) + "\n", encoding="utf-8")
+
+
+def apply_book_action(base: Path, state: dict, vid: str, action: str) -> dict:
+    """'exclude': never send this book. 'send': queue it for the next sync, even if it looks like it is on the Kobo."""
+    rec = state["volumes"][vid]
+    if action == "exclude":
+        set_excluded(base, rec, True)
+        if rec["status"] in ("to_download", "pending", "failed", "known"):
+            if rec.get("file"):
+                (base / OUTBOX_DIR / rec.pop("file")).unlink(missing_ok=True)
+            rec["status"] = "excluded"
+        rec.pop("forced", None)
+    elif action == "send":
+        if rec["status"] == "drm" or not rec.get("link"):
+            raise ValueError(vid)
+        set_excluded(base, rec, False)
+        if rec["status"] != "pending":
+            forced = rec["status"] in ("on_kobo", "delivered", "duplicate")
+            rec.update(status="to_download", attempts=0, forced=forced)
+            rec.pop("error", None)
+    else:
+        raise ValueError(action)
+    return rec
+
+
 def classify(library: list[dict], state: dict, kobo_books: list[dict], start_mode: str | None = None,
              excluded: set[str] | frozenset = frozenset()) -> dict:
     """Give every volume not seen before a status. Returns counts of new statuses."""
@@ -700,7 +783,7 @@ def download_new(state: dict, session: GoogleSession, outbox: Path) -> tuple[int
                if r["status"] == "to_download"
                or (r["status"] == "failed" and r.get("link") and r.get("attempts", 0) < MAX_ATTEMPTS)]
     for number, rec in enumerate(targets, 1):
-        say(t("progress.download", i=number, n=len(targets), title=rec["title"]))
+        report("download", number, len(targets), rec["title"])
         rec["attempts"] = rec.get("attempts", 0) + 1
         try:
             data = session.get(https(rec["link"]))
@@ -727,7 +810,7 @@ def deliver(state: dict, kobo_root: Path, kobo_books: list[dict], outbox: Path) 
     pending = [r for r in state["volumes"].values() if r["status"] == "pending"]
     skipped = 0
     for rec in list(pending):
-        on_kobo, how = find_match(rec, kobo_books)
+        on_kobo, how = (None, None) if rec.get("forced") else find_match(rec, kobo_books)
         if on_kobo is not None:
             rec.update(status="on_kobo", kobo_title=on_kobo["title"], match=how)
             (outbox / rec["file"]).unlink(missing_ok=True)
@@ -747,7 +830,7 @@ def deliver(state: dict, kobo_root: Path, kobo_books: list[dict], outbox: Path) 
     folder.mkdir(exist_ok=True)
     copied = 0
     for number, rec in enumerate(pending, 1):
-        say(t("progress.copy", i=number, n=len(pending), title=rec["title"]))
+        report("copy", number, len(pending), rec["title"])
         source = outbox / rec["file"]
         target = folder / rec["file"]
         if not (target.exists() and sha256(target) == rec["sha256"]):
@@ -759,6 +842,7 @@ def deliver(state: dict, kobo_root: Path, kobo_books: list[dict], outbox: Path) 
                 raise SyncError(t("err.copy_mismatch", title=rec["title"]))
             os.replace(part, target)
         source.unlink()
+        rec.pop("forced", None)
         rec.update(status="delivered", kobo_path=str(target.relative_to(kobo_root)), delivered=now())
         copied += 1
     return copied, skipped
@@ -822,7 +906,7 @@ def cmd_plan(args) -> int:
         kobo_books = (state or {}).get("kobo_snapshot") or []
         say(t("plan.snapshot") if kobo_books else t("plan.no_kobo"))
     trial = new_state()
-    counts = classify(library, trial, kobo_books, start_mode="all", excluded=load_exclusions(base))
+    counts = classify(library, trial, kobo_books, start_mode="all", excluded=blocked_ids(base))
     rows = sorted(trial["volumes"].values(), key=lambda r: (r["status"], norm(r["title"])))
     statuses = ("on_kobo", "excluded", "duplicate", "to_download", "drm", "failed")
     labels = {s: t(f"label.{s}") for s in statuses}
@@ -872,7 +956,7 @@ def cmd_sync(args) -> int:
             session = GoogleSession(base)
             library = fetch_library(session)
         counts = classify(library, state, kobo_books if kobo_books is not None else state["kobo_snapshot"],
-                          start_mode=args.start if first else None, excluded=load_exclusions(base))
+                          start_mode=args.start if first else None, excluded=blocked_ids(base))
         for rec in state["volumes"].values():
             if rec["status"] == "excluded" and rec.get("file"):
                 (outbox / rec.pop("file")).unlink(missing_ok=True)

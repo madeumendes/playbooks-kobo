@@ -5,6 +5,8 @@ token.json
 config.json
 state.json
 exclude.txt
+categories.json
+covers/
 plan.csv
 log.txt
 outbox/

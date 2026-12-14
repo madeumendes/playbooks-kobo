@@ -2,6 +2,7 @@
 import argparse
 import hashlib
 import io
+import json
 import os
 import sqlite3
 import sys
@@ -438,6 +439,233 @@ class KoboDiscovery(TempHome):
             self.assertIsNone(pk.find_kobo())
         finally:
             pk.kobo_candidates = saved
+
+
+class BookActions(TempHome):
+    def state(self):
+        library = [pk.parse_item(i) for i in [
+            item("Q1", "Queued Book", ["Ana"]), item("K1", "Kobo Book", ["Rui"]),
+            item("X1", "Excluded Book", ["Eva"]), item("D1", "DRM Book", ["Ze"], kind="drm")]]
+        state = pk.new_state()
+        pk.classify(library, state, [{"title": "Kobo Book", "authors": ["Rui"]}], start_mode="all", excluded={"X1"})
+        return state
+
+    def test_exclude_then_send_round_trip(self):
+        base = self.base / "home"
+        base.mkdir()
+        (base / "exclude.txt").write_text("# my notes\nX1  # Excluded Book - Eva\nZZZ9  # keep me\n", encoding="utf-8")
+        state = self.state()
+        pk.apply_book_action(base, state, "Q1", "exclude")
+        self.assertEqual(state["volumes"]["Q1"]["status"], "excluded")
+        self.assertEqual(pk.load_exclusions(base), {"X1", "ZZZ9", "Q1"})
+        self.assertIn("Q1  # Queued Book - Ana", (base / "exclude.txt").read_text(encoding="utf-8"))
+        pk.apply_book_action(base, state, "X1", "send")
+        self.assertEqual((state["volumes"]["X1"]["status"], state["volumes"]["X1"]["forced"]), ("to_download", False))
+        self.assertEqual(pk.load_exclusions(base), {"ZZZ9", "Q1"})
+        self.assertTrue((base / "exclude.txt").read_text(encoding="utf-8").startswith("# my notes\n"))
+
+    def test_send_a_book_already_on_kobo_forces_it(self):
+        base = self.base / "home"
+        state = self.state()
+        pk.apply_book_action(base, state, "K1", "send")
+        self.assertEqual((state["volumes"]["K1"]["status"], state["volumes"]["K1"]["forced"]), ("to_download", True))
+
+    def test_drm_and_unknown_actions_are_refused(self):
+        base = self.base / "home"
+        state = self.state()
+        with self.assertRaises(ValueError):
+            pk.apply_book_action(base, state, "D1", "send")
+        with self.assertRaises(ValueError):
+            pk.apply_book_action(base, state, "Q1", "delete")
+        with self.assertRaises(KeyError):
+            pk.apply_book_action(base, state, "NOPE", "send")
+
+    def test_forced_book_is_copied_even_if_kobo_has_one_alike(self):
+        kobo, outbox = self.base / "kobo", self.base / "outbox"
+        kobo.mkdir()
+        outbox.mkdir()
+        data = epub_bytes("k")
+        (outbox / "Rui - Kobo Book.epub").write_bytes(data)
+        rec = {"id": "K1", "title": "Kobo Book", "authors": ["Rui"], "status": "pending", "forced": True,
+               "file": "Rui - Kobo Book.epub", "sha256": hashlib.sha256(data).hexdigest()}
+        state = {"volumes": {"K1": rec}}
+        self.assertEqual(pk.deliver(state, kobo, [{"title": "Kobo Book", "authors": ["Rui"]}], outbox), (1, 0))
+        self.assertEqual(rec["status"], "delivered")
+        self.assertNotIn("forced", rec)
+
+
+class Categories(TempHome):
+    def setUp(self):
+        super().setUp()
+        self.home = self.base / "home"
+        (self.home / "outbox").mkdir(parents=True)
+
+    def test_switched_off_category_blocks_and_switching_on_queues_again(self):
+        state = pk.new_state()
+        pk.classify([pk.parse_item(item("A1", "Grow Book", ["Ana"])), pk.parse_item(item("B1", "Novel", ["Rui"]))],
+                    state, [], start_mode="all")
+        state["volumes"]["A1"].update(status="pending", file="a.epub")
+        (self.home / "outbox" / "a.epub").write_bytes(b"x")
+        pk.save_categories(self.home, [{"id": "c1", "name": "Grow", "send": False, "books": ["A1"]},
+                                       {"id": "c2", "name": "Fiction", "send": True, "books": ["B1"]}])
+        self.assertEqual(pk.blocked_ids(self.home), {"A1"})
+        pk.refresh_blocked(self.home, state)
+        self.assertEqual((state["volumes"]["A1"]["status"], state["volumes"]["B1"]["status"]), ("excluded", "to_download"))
+        self.assertFalse((self.home / "outbox" / "a.epub").exists())
+        pk.save_categories(self.home, [{"id": "c1", "name": "Grow", "send": True, "books": ["A1"]}])
+        pk.refresh_blocked(self.home, state)
+        self.assertEqual(state["volumes"]["A1"]["status"], "to_download")
+
+    def test_new_book_in_switched_off_category_is_never_downloaded(self):
+        pk.save_categories(self.home, [{"id": "c1", "name": "Grow", "send": False, "books": ["A1"]}])
+        state = pk.new_state()
+        pk.classify([pk.parse_item(item("A1", "Grow Book", ["Ana"]))], state, [], excluded=pk.blocked_ids(self.home))
+        self.assertEqual(state["volumes"]["A1"]["status"], "excluded")
+
+    def test_broken_categories_file_reads_as_none(self):
+        (self.home / "categories.json").write_text("{oops", encoding="utf-8")
+        self.assertEqual(pk.load_categories(self.home), [])
+
+
+class WindowServer(TempHome):
+    def setUp(self):
+        super().setUp()
+        import app_kobo
+        self.mod = app_kobo
+        self.home = self.base / "home"
+        self.home.mkdir()
+        self.saved_find = pk.find_kobo
+        pk.find_kobo = lambda: None
+        self.app = app_kobo.App(self.home)
+        self.server, self.url = app_kobo.start_server(self.app)
+        import threading
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.port = self.server.server_address[1]
+
+    def tearDown(self):
+        self.server.shutdown()
+        self.server.server_close()
+        self.app.close()
+        pk.find_kobo = self.saved_find
+        super().tearDown()
+
+    def request(self, path, token=True, body=None, host=None):
+        import http.client
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+        headers = {"Host": host or f"127.0.0.1:{self.port}"}
+        if token:
+            headers["X-Token"] = self.app.token
+        payload = None
+        if body is not None:
+            payload = json.dumps(body).encode()
+            headers["Content-Type"] = "application/json"
+        conn.request("POST" if body is not None else "GET", path, body=payload, headers=headers)
+        resp = conn.getresponse()
+        data = resp.read()
+        conn.close()
+        return resp.status, data
+
+    def test_setup_steps(self):
+        self.assertEqual(self.app.setup_step(), "no_secret")
+        (self.home / "client_secret.json").write_text('{"installed": {"client_id": "c", "client_secret": "s"}}', encoding="utf-8")
+        self.assertEqual(self.app.setup_step(), "no_token")
+        (self.home / "token.json").write_text('{"refresh_token": "r"}', encoding="utf-8")
+        self.assertEqual(self.app.setup_step(), "first_run")
+        pk.write_json(self.home / "state.json", pk.new_state())
+        self.assertEqual(self.app.setup_step(), "ready")
+
+    def test_api_needs_the_token_and_the_local_host(self):
+        self.assertEqual(self.request("/api/state", token=False)[0], 403)
+        self.assertEqual(self.request("/api/state", host="evil.example:80")[0], 403)
+        self.assertEqual(self.request("/api/book", token=False, body={"id": "x", "action": "send"})[0], 403)
+        status, data = self.request("/api/state")
+        self.assertEqual(status, 200)
+        snap = json.loads(data)
+        self.assertEqual((snap["setup"], snap["running"], snap["kobo"]), ("no_secret", False, None))
+        self.assertEqual(self.request(f"/api/state?t={self.app.token}", token=False)[0], 200)
+
+    def test_page_is_served_and_bad_requests_are_refused(self):
+        status, data = self.request("/", token=False)
+        self.assertEqual(status, 200)
+        self.assertIn(b"app.js", data)
+        self.assertEqual(self.request("/api/cover/..%2F..%2Fsecret")[0], 404)
+        self.assertEqual(self.request("/api/book", body={"id": "missing", "action": "send"})[0], 400)
+
+    def test_book_action_over_http(self):
+        state = pk.new_state()
+        pk.classify([pk.parse_item(item("Q1", "Queued Book", ["Ana"]))], state, [], start_mode="all")
+        pk.write_json(self.home / "state.json", state)
+        status, data = self.request("/api/book", body={"id": "Q1", "action": "exclude"})
+        self.assertEqual((status, json.loads(data)), (200, {"id": "Q1", "status": "excluded"}))
+        books = json.loads(self.request("/api/books")[1])["books"]
+        self.assertEqual([(b["id"], b["status"], b["excluded"]) for b in books], [("Q1", "excluded", True)])
+
+    def test_category_lifecycle(self):
+        state = pk.new_state()
+        pk.classify([pk.parse_item(item("A1", "Self Help", ["Ana"])), pk.parse_item(item("B1", "Novel", ["Rui"]))],
+                    state, [], start_mode="all")
+        pk.write_json(self.home / "state.json", state)
+        cid = self.app.category_op({"op": "create", "name": "  Grow   up ", "ids": ["A1", "NOPE"]})["id"]
+        lib = self.app.library()
+        self.assertEqual(lib["categories"], [{"id": cid, "name": "Grow up", "send": True, "count": 1}])
+        self.app.category_op({"op": "switch", "id": cid, "send": False})
+        lib = self.app.library()
+        a1 = next(b for b in lib["books"] if b["id"] == "A1")
+        self.assertEqual((a1["status"], a1["cats"], a1["blocked_by"]), ("excluded", [cid], ["Grow up"]))
+        self.assertEqual(self.app.books_action(["A1", "B1"], "send")["statuses"], {"A1": "excluded", "B1": "to_download"})
+        self.app.category_op({"op": "add", "id": cid, "ids": ["B1", "A1"]})
+        self.assertEqual(pk.load_categories(self.home)[0]["books"], ["A1", "B1"])
+        self.assertEqual(pk.load_state(self.home)["volumes"]["B1"]["status"], "excluded")
+        self.app.category_op({"op": "remove", "id": cid, "ids": ["A1"]})
+        self.assertEqual(pk.load_state(self.home)["volumes"]["A1"]["status"], "to_download")
+        self.app.category_op({"op": "rename", "id": cid, "name": "Lidos"})
+        self.assertEqual(pk.load_categories(self.home)[0]["name"], "Lidos")
+        self.app.category_op({"op": "delete", "id": cid})
+        self.assertEqual(pk.load_categories(self.home), [])
+        self.assertEqual(pk.load_state(self.home)["volumes"]["B1"]["status"], "to_download")
+
+    def test_bad_category_requests(self):
+        pk.write_json(self.home / "state.json", pk.new_state())
+        with self.assertRaises(ValueError):
+            self.app.category_op({"op": "create", "name": "   "})
+        with self.assertRaises(KeyError):
+            self.app.category_op({"op": "rename", "id": "missing", "name": "x"})
+        cid = self.app.category_op({"op": "create", "name": "X"})["id"]
+        with self.assertRaises(ValueError):
+            self.app.category_op({"op": "explode", "id": cid})
+        status, _ = self.request("/api/category", body={"op": "rename", "id": "missing", "name": "x"})
+        self.assertEqual(status, 400)
+        status, data = self.request("/api/category", body={"op": "create", "name": "Over HTTP"})
+        self.assertEqual(status, 200)
+        self.assertIn("id", json.loads(data))
+
+    def test_language_switch_is_saved_with_the_country(self):
+        saved = os.environ.pop("PLAYBOOKS_KOBO_LANG")
+        try:
+            (self.home / "config.json").write_text('{"country": "PT", "language": "pt"}', encoding="utf-8")
+            status, data = self.request("/api/settings", body={"language": "en"})
+            self.assertEqual((status, json.loads(data)), (200, {"language": "en"}))
+            self.assertEqual(json.loads((self.home / "config.json").read_text(encoding="utf-8")), {"country": "PT", "language": "en"})
+            self.assertEqual(json.loads(self.request("/api/settings", body={"language": "fr"})[1]), {"language": "en"})
+            self.assertEqual(self.request("/api/settings", token=False, body={"language": "pt"})[0], 403)
+        finally:
+            os.environ["PLAYBOOKS_KOBO_LANG"] = saved
+
+    def test_books_needing_the_user_come_first(self):
+        state = pk.new_state()
+        for vid, status, sent in (("EX", "excluded", None), ("OLD", "delivered", "2026-01-01T10:00:00"),
+                                  ("NEW", "delivered", "2026-12-01T10:00:00"), ("K", "on_kobo", None),
+                                  ("Q", "to_download", None), ("F", "failed", None), ("DUP", "duplicate", None)):
+            state["volumes"][vid] = {"id": vid, "title": vid, "authors": [], "status": status, "link": "x",
+                                     **({"delivered": sent} if sent else {})}
+        pk.write_json(self.home / "state.json", state)
+        self.assertEqual([b["id"] for b in self.app.books()], ["Q", "F", "NEW", "OLD", "K", "EX", "DUP"])
+
+    def test_actions_wait_while_sending(self):
+        pk.write_json(self.home / "state.json", pk.new_state())
+        self.app.running = True
+        self.assertEqual(self.request("/api/book", body={"id": "Q1", "action": "exclude"})[0], 409)
+        self.assertEqual(self.request("/api/category", body={"op": "create", "name": "X"})[0], 409)
 
 
 class FirstRunGuard(TempHome):

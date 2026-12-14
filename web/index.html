@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<title>Play Books → Kobo</title>
+<link rel="icon" href="/favicon.ico">
+<link rel="stylesheet" href="/app.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand"><img src="/favicon.ico" alt="" width="22" height="22"><span>Play Books → Kobo</span></div>
+  <div class="top-right">
+    <div id="kobo" class="kobo" aria-live="polite"></div>
+    <div class="lang" role="group" aria-label="Language">
+      <button type="button" data-lang="en">EN</button><button type="button" data-lang="pt">PT</button>
+    </div>
+  </div>
+</header>
+<div class="layout">
+  <aside id="side" class="side" hidden>
+    <div class="side-label" id="label-library"></div>
+    <nav id="views" class="views"></nav>
+    <div class="side-label cats-head">
+      <span id="label-cats"></span>
+      <span class="col-kobo" id="label-kobo"></span>
+      <button id="new-cat" class="icon-btn" type="button">+</button>
+    </div>
+    <div id="cats" class="cats"></div>
+    <p id="cats-empty" class="side-note" hidden></p>
+  </aside>
+  <main>
+    <section id="hero" class="hero" aria-live="polite"></section>
+    <section id="library" class="library" hidden>
+      <div class="toolbar">
+        <h2 id="view-title" class="view-title"></h2>
+        <input id="search" class="search" type="search" autocomplete="off">
+      </div>
+      <div id="grid" class="grid"></div>
+      <p id="empty" class="empty" hidden></p>
+    </section>
+  </main>
+</div>
+<div id="selbar" class="selbar" hidden></div>
+<div id="modal" class="modal" hidden></div>
+<script src="/app.js"></script>
+</body>
+</html>

@@ -107,10 +107,10 @@ If you click the button while the Kobo is not plugged in, the new books are down
 
 The window opens in Microsoft Edge or Google Chrome as an app, without browser bars; if neither is installed, it opens in your default browser. It runs only on your computer (on `127.0.0.1`) and closes its local server shortly after you close the window.
 
-- **Library**: every book in your Play Books, with its cover and its state: on the Kobo, to send, only in Play Books, not to send, duplicate, failed or DRM. Search by title or author.
+- **Library**: every book in your Play Books as of the last sync, with its cover and its state: on the Kobo, to send, only in Play Books, not to send, duplicate, failed or DRM. Search by title or author.
 - **Categories**: your own groups of books, in the left column. Each category has a **Kobo** switch: switched off, none of its books goes to the Kobo, including books you add to it later. Google does not let programs read your Play Books shelves, so the categories are kept by this program.
 - **Selecting books**: point at a cover and tick its box; Shift-click selects a range. The bar at the bottom adds the selected books to a category (or a new one), removes them from the open category, or marks them to send or not to send.
-- **One book**: point at a book to see what its state allows: send it, send it again (it is already on the Kobo), or mark it not to send. A book in a switched-off category has no button.
+- **One book**: point at a book to see what its state allows: send it, send it again (it is already on the Kobo), or mark it not to send. A book in a switched-off category cannot be marked to send.
 - **Language**: EN or PT at the top right.
 
 Marking a book to send puts it in the queue; it is copied the next time you click **Send to the Kobo**.
@@ -123,7 +123,7 @@ $s = (New-Object -ComObject WScript.Shell).CreateShortcut("$([Environment]::GetF
 
 ## Books you do not want on the Kobo
 
-In the window, put them in a category and switch its **Kobo** switch off, or mark them one by one as not to send. If your library has another copy of one of these books, that copy is not sent either.
+In the window, put them in a category and switch its **Kobo** switch off, or mark them one by one as not to send. If Play Books has two copies of a book, the program sends only one and marks the other as a duplicate: hold back the copy that is not marked duplicate.
 
 Without the window, the file `exclude.txt` in the data folder does the same: one Google id per line, and anything after `#` is a note for you. You can copy each book's id from the last column of `plan.csv`.
 
@@ -131,7 +131,7 @@ A book that is already on the Kobo stays there: the program never deletes anythi
 
 ## How it knows a book is already on the Kobo
 
-It compares titles and authors with the Kobo's library, read from a copy of the Kobo's database (the original is never written). Accents, punctuation, letter case and file extensions are ignored, and when both sides list authors, they must share at least one name. A title that contains the other one counts as the same book only when the shorter title has three or more words, or when the rest names a series with a number, as in "Longmire 01 - The Cold Dish" and "The Cold Dish". A title that differs only by a number, as in "Wolf Hall 2" and "Wolf Hall", counts as a different book, because it is usually a sequel. The `plan` command shows the first 15 partial matches, and `plan.csv` marks all of them as `partial` in its match column, so you can check them.
+It compares titles and authors with the Kobo's library, read from a copy of the Kobo's database (the original is never written). Accents, punctuation, letter case and file extensions are ignored, and when both sides list authors, they must share at least one name. A title that contains the other one counts as the same book only when both list authors and, in addition, the shorter title has three or more words or the rest names a series with a number, as in "Longmire 01 - The Cold Dish" and "The Cold Dish". A title that differs only by a number, as in "Wolf Hall 2" and "Wolf Hall", counts as a different book, because it is usually a sequel. The `plan` command shows the first 15 partial matches, and `plan.csv` marks all of them as `partial` in its match column, so you can check them.
 
 ## The data folder
 
@@ -156,7 +156,7 @@ It compares titles and authors with the Kobo's library, read from a copy of the 
 - **The Kobo is not found**: check that it appears as a drive on the computer. When you plug it in, the Kobo asks whether to connect; tap **Connect**.
 - **Not enough space on the Kobo**: the program says how much it needs. Free some space on the Kobo, or mark books not to send, and click the button again.
 - **A book failed**: `python playbooks_kobo.py status` lists the failures. Each failed download is tried again at the next syncs, up to three attempts in all; a book that Google offers no file for is not tried again.
-- **"categories.json cannot be read"**: the file was damaged or edited by hand, and the program sends nothing until it can read it again. Fix the file, or delete it to start your categories again.
+- **"categories.json cannot be read"**: the file was damaged or edited by hand, and the program sends nothing until it can read it again. Fix the file. If you delete it instead, your categories are gone and the books they held back can be sent: before the next sync, make the categories again and switch them off.
 
 ## Removing the access
 

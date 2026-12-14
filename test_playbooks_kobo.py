@@ -533,12 +533,17 @@ class Categories(TempHome):
         self.assertEqual(state["volumes"]["A1"]["status"], "excluded")
 
     def test_unreadable_categories_file_stops_instead_of_unblocking(self):
-        for broken in ("{oops", "[]", '{"categories": 3}', "{}"):
+        good = {"id": "c1", "name": "Read", "send": False, "books": ["A1"]}
+        damaged = [{k: v for k, v in good.items() if k != "name"}, dict(good, send="false"), dict(good, books="A1"),
+                   dict(good, books=[1]), dict(good, id=""), dict(good, name="  "), "c1"]
+        for broken in ["{oops", "[]", '{"categories": 3}', "{}"] + [json.dumps({"categories": [good, d]}) for d in damaged]:
             (self.home / "categories.json").write_text(broken, encoding="utf-8")
             with self.assertRaises(pk.UserActionNeeded, msg=broken):
                 pk.blocked_ids(self.home)
         (self.home / "categories.json").write_text('{"categories": []}', encoding="utf-8")
         self.assertEqual(pk.blocked_ids(self.home), set())
+        (self.home / "categories.json").write_text(json.dumps({"categories": [good]}), encoding="utf-8")
+        self.assertEqual(pk.blocked_ids(self.home), {"A1"})
 
 
 class WindowServer(TempHome):

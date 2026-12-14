@@ -93,9 +93,9 @@ MESSAGES = {
                   "Pouco espaço no Kobo: preciso de {need} MB e há {free} MB livres. "
                   "Liberta espaço no Kobo, ou marca livros para não enviar, e tenta outra vez."),
     "err.categories": ("{path} cannot be read, so the program does not know which books to hold back, "
-                       "and sends nothing. Fix the file, or delete it to start your categories again.",
+                       "and sends nothing. Fix the file: if you delete it, the books your categories held back can be sent.",
                        "Não consigo ler o {path}, por isso não sei que livros ficam de fora e não envio nada. "
-                       "Corrige o ficheiro, ou apaga-o para recomeçar as categorias."),
+                       "Corrige o ficheiro: se o apagares, os livros que as categorias deixavam de fora podem ser enviados."),
     "err.foreign_host": ("address outside Google: {host}", "endereço fora do Google: {host}"),
     "err.redirects": ("too many redirects", "demasiados redireccionamentos"),
     "err.refresh_refused": ("Google refused to renew access ({code})", "o Google recusou renovar o acesso ({code})"),
@@ -675,11 +675,20 @@ def load_categories(base: Path) -> list[dict]:
         return []
     try:
         listed = json.loads(path.read_text(encoding="utf-8"))["categories"]
-        if not isinstance(listed, list):
-            raise TypeError(type(listed).__name__)
+        if not isinstance(listed, list) or not all(map(valid_category, listed)):
+            raise TypeError("categories")
     except (ValueError, KeyError, TypeError):
         raise UserActionNeeded(t("err.categories", path=path)) from None
-    return [c for c in listed if isinstance(c, dict) and c.get("id") and c.get("name")]
+    return listed
+
+
+def valid_category(c: object) -> bool:
+    """Every field as save_categories writes it; anything else could silently stop holding books back."""
+    return (isinstance(c, dict)
+            and isinstance(c.get("id"), str) and bool(c["id"])
+            and isinstance(c.get("name"), str) and bool(c["name"].strip())
+            and isinstance(c.get("send"), bool)
+            and isinstance(c.get("books"), list) and all(isinstance(v, str) for v in c["books"]))
 
 
 def save_categories(base: Path, categories: list[dict]) -> None:

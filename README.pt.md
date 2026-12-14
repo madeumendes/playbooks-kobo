@@ -107,10 +107,10 @@ Se carregares no botão sem o Kobo ligado, os livros novos são descarregados e 
 
 A janela abre no Microsoft Edge ou no Google Chrome como uma aplicação, sem as barras do browser; se não tiveres nenhum dos dois, abre no teu browser predefinido. Funciona só no teu computador (em `127.0.0.1`) e desliga o servidor local pouco depois de fechares a janela.
 
-- **Biblioteca**: todos os livros da tua biblioteca do Play Books, com a capa e o estado de cada um: no Kobo, por enviar, só no Play Books, não enviar, repetido, falhou ou com DRM. Podes procurar por título ou autor.
+- **Biblioteca**: todos os livros da tua biblioteca do Play Books tal como estavam na última sincronização, com a capa e o estado de cada um: no Kobo, por enviar, só no Play Books, não enviar, repetido, falhou ou com DRM. Podes procurar por título ou autor.
 - **Categorias**: grupos de livros que tu crias, na coluna da esquerda. Cada categoria tem um interruptor **Kobo**: desligado, nenhum livro dessa categoria vai para o Kobo, incluindo os que lá puseres mais tarde. O Google não deixa os programas lerem as estantes do Play Books, por isso as categorias ficam guardadas neste programa.
 - **Seleccionar livros**: passa o rato por cima de uma capa e marca a caixa; com Shift e um clique seleccionas vários seguidos. Na barra em baixo, podes pôr os livros seleccionados numa categoria (ou numa nova), tirá-los da categoria aberta, ou marcá-los para enviar ou não enviar.
-- **Um livro**: passa o rato por cima de um livro para veres o que o estado dele permite: enviar, enviar outra vez (já está no Kobo) ou marcar como não enviar. Um livro de uma categoria desligada não tem botão.
+- **Um livro**: passa o rato por cima de um livro para veres o que o estado dele permite: enviar, enviar outra vez (já está no Kobo) ou marcar como não enviar. Um livro de uma categoria desligada não pode ser marcado para enviar.
 - **Língua**: EN ou PT, no canto superior direito.
 
 Marcar um livro para enviar põe-no na fila; é copiado da próxima vez que carregares em **Enviar para o Kobo**.
@@ -123,7 +123,7 @@ $s = (New-Object -ComObject WScript.Shell).CreateShortcut("$([Environment]::GetF
 
 ## Livros que não queres no Kobo
 
-Na janela, põe-nos numa categoria e desliga o interruptor **Kobo** dessa categoria, ou marca-os um a um como não enviar. Se a tua biblioteca tiver outra cópia de um destes livros, essa cópia também não é enviada.
+Na janela, põe-nos numa categoria e desliga o interruptor **Kobo** dessa categoria, ou marca-os um a um como não enviar. Se o Play Books tiver duas cópias de um livro, o programa só envia uma e marca a outra como repetida: deixa de fora a cópia que não está marcada como repetida.
 
 Sem a janela, o ficheiro `exclude.txt`, na pasta de dados, faz o mesmo: um identificador do Google por linha, e o que vier depois de `#` é uma nota para ti. Podes copiar o identificador de cada livro da última coluna do `plan.csv`.
 
@@ -131,7 +131,7 @@ Um livro que já está no Kobo fica lá: o programa nunca apaga nada do Kobo.
 
 ## Como o programa sabe que um livro já está no Kobo
 
-Compara títulos e autores com a biblioteca do Kobo, lida a partir de uma cópia da base de dados do Kobo (o original nunca é alterado). Ignora acentos, pontuação, maiúsculas e extensões de ficheiro, e, quando os dois lados indicam autores, têm de ter pelo menos um nome em comum. Um título que contém o outro só conta como o mesmo livro quando o título mais curto tem três ou mais palavras, ou quando o resto do título identifica uma série numerada, como em "Longmire 01 - The Cold Dish" e "The Cold Dish". Um título que só difere por um número, como "Wolf Hall 2" e "Wolf Hall", conta como outro livro, porque costuma ser uma sequela. O comando `plano` mostra as primeiras 15 correspondências parciais, e o `plan.csv` marca-as todas como `partial` na coluna da correspondência, para as confirmares.
+Compara títulos e autores com a biblioteca do Kobo, lida a partir de uma cópia da base de dados do Kobo (o original nunca é alterado). Ignora acentos, pontuação, maiúsculas e extensões de ficheiro, e, quando os dois lados indicam autores, têm de ter pelo menos um nome em comum. Um título que contém o outro só conta como o mesmo livro quando os dois indicam autores e, além disso, o título mais curto tem três ou mais palavras ou o resto do título identifica uma série numerada, como em "Longmire 01 - The Cold Dish" e "The Cold Dish". Um título que só difere por um número, como "Wolf Hall 2" e "Wolf Hall", conta como outro livro, porque costuma ser uma sequela. O comando `plano` mostra as primeiras 15 correspondências parciais, e o `plan.csv` marca-as todas como `partial` na coluna da correspondência, para as confirmares.
 
 ## A pasta de dados
 
@@ -156,7 +156,7 @@ Compara títulos e autores com a biblioteca do Kobo, lida a partir de uma cópia
 - **O Kobo não é encontrado**: confirma que aparece como uma unidade no computador. Depois de ligares o cabo USB, carrega em **Ligar** no ecrã do Kobo.
 - **Pouco espaço no Kobo**: o programa diz quanto precisa. Liberta espaço no Kobo, ou marca livros para não enviar, e carrega outra vez no botão.
 - **Um livro falhou**: `python playbooks_kobo.py estado` mostra as falhas. Cada descarga que falhou volta a ser tentada nas sincronizações seguintes, até três tentativas ao todo; um livro para o qual o Google não dá ficheiro não volta a ser tentado.
-- **"Não consigo ler o categories.json"**: o ficheiro ficou estragado ou foi editado à mão, e o programa não envia nada enquanto não o conseguir ler. Corrige o ficheiro, ou apaga-o para recomeçar as categorias.
+- **"Não consigo ler o categories.json"**: o ficheiro ficou estragado ou foi editado à mão, e o programa não envia nada enquanto não o conseguir ler. Corrige o ficheiro. Se o apagares, perdes as categorias e os livros que elas deixavam de fora podem ser enviados: antes da sincronização seguinte, cria outra vez as categorias e desliga-as.
 
 ## Retirar o acesso
 
